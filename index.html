@@ -1,0 +1,1228 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>無人島開拓ボードゲーム</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: #e0f2fe; font-family: 'Inter', sans-serif; touch-action: manipulation; }
+        #gameCanvas { display: block; width: 100%; height: 100%; }
+        
+        .loading-pulse { animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+
+        .fade-in { animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        .slide-up { animation: slideUp 0.3s ease-out forwards; }
+        @keyframes slideUp { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        
+        .bg-player1 { background-color: #ef4444; }
+        .text-player1 { color: #ef4444; }
+        .bg-cpu1 { background-color: #3b82f6; }
+        .text-cpu1 { color: #3b82f6; }
+        
+        .trade-selected { border-color: #3b82f6 !important; background-color: #eff6ff !important; transform: scale(1.1); box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); }
+    </style>
+</head>
+<body class="flex flex-col relative text-slate-800">
+
+    <div id="loadingScreen" class="fixed inset-0 bg-slate-900 z-[100] flex flex-col items-center justify-center p-4 transition-opacity duration-500">
+        <div class="text-white text-2xl font-black mb-4 tracking-wider">LOADING ASSETS...</div>
+        <div class="w-64 h-2 bg-slate-700 rounded-full overflow-hidden">
+            <div class="h-full bg-blue-500 w-full loading-pulse"></div>
+        </div>
+        <div class="text-slate-400 text-sm mt-4">画像を読み込んでいます</div>
+    </div>
+
+    <!-- ヘッダーUI (勝利点、ターン、CPU情報) -->
+    <div class="absolute top-0 left-0 w-full p-2 z-10 flex flex-col gap-1 pointer-events-none">
+        <!-- Player 1 情報 -->
+        <div class="bg-white/90 backdrop-blur-sm rounded-lg shadow-md p-2 flex justify-between items-center pointer-events-auto border-l-4 border-red-500">
+            <div class="flex items-center gap-2">
+                <span class="font-bold text-sm">👤 あなた (赤)</span>
+                <span class="text-xs bg-slate-100 px-2 py-1 rounded-full border border-slate-200">VP: <span id="vpPlayer1" class="font-bold text-red-600">0</span>/10</span>
+            </div>
+            <button id="btnHelp" class="bg-slate-200 hover:bg-slate-300 text-slate-600 w-8 h-8 rounded-full flex items-center justify-center font-bold shadow-sm transition-colors">?</button>
+        </div>
+
+        <!-- ターン表示 -->
+        <div class="flex justify-center my-1">
+            <div id="turnIndicator" class="bg-white/95 backdrop-blur-md px-4 py-1.5 rounded-full shadow-lg border border-slate-200 font-bold text-sm tracking-wide transition-all duration-300">
+                🔄 準備中...
+            </div>
+        </div>
+
+        <!-- CPU 1 情報 -->
+        <div class="bg-white/90 backdrop-blur-sm rounded-lg shadow-md p-2 flex justify-between items-center pointer-events-auto border-l-4 border-blue-500">
+            <div class="flex items-center gap-2">
+                <span class="font-bold text-sm text-slate-600">🤖 CPU 1 (青)</span>
+                <span class="text-xs bg-slate-100 px-2 py-1 rounded-full border border-slate-200">VP: <span id="vpCpu1" class="font-bold text-blue-600">0</span>/10</span>
+            </div>
+            <div class="flex gap-1 text-xs">
+                <div class="flex flex-col items-center"><span class="opacity-70">🌲</span><span id="cpuResWood" class="font-mono font-bold">0</span></div>
+                <div class="flex flex-col items-center"><span class="opacity-70">🧱</span><span id="cpuResBrick" class="font-mono font-bold">0</span></div>
+                <div class="flex flex-col items-center"><span class="opacity-70">🌾</span><span id="cpuResWheat" class="font-mono font-bold">0</span></div>
+                <div class="flex flex-col items-center"><span class="opacity-70">⛰️</span><span id="cpuResOre" class="font-mono font-bold">0</span></div>
+                <div class="flex flex-col items-center"><span class="opacity-70">🐑</span><span id="cpuResSheep" class="font-mono font-bold">0</span></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- キャンバスエリア -->
+    <div id="canvasContainer" class="flex-grow w-full relative">
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <!-- 下部UI (プレイヤーコントロール) -->
+    <div id="bottomUI" class="absolute bottom-0 left-0 w-full bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)] p-3 pb-safe z-10 transition-transform duration-300">
+        <!-- プレイヤー資源表示 -->
+        <div class="flex justify-between mb-3 px-2">
+            <div class="text-center flex-1">
+                <div class="text-xs text-slate-500 mb-1">木材</div>
+                <div class="bg-amber-100 border border-amber-200 rounded-lg p-1 transition-transform" id="resWoodBox">
+                    <span class="text-xl">🌲</span> <span id="resWood" class="font-bold text-lg ml-1">0</span>
+                </div>
+            </div>
+            <div class="text-center flex-1 ml-1">
+                <div class="text-xs text-slate-500 mb-1">レンガ</div>
+                <div class="bg-orange-100 border border-orange-200 rounded-lg p-1 transition-transform" id="resBrickBox">
+                    <span class="text-xl">🧱</span> <span id="resBrick" class="font-bold text-lg ml-1">0</span>
+                </div>
+            </div>
+            <div class="text-center flex-1 ml-1">
+                <div class="text-xs text-slate-500 mb-1">小麦</div>
+                <div class="bg-yellow-100 border border-yellow-200 rounded-lg p-1 transition-transform" id="resWheatBox">
+                    <span class="text-xl">🌾</span> <span id="resWheat" class="font-bold text-lg ml-1">0</span>
+                </div>
+            </div>
+            <div class="text-center flex-1 ml-1">
+                <div class="text-xs text-slate-500 mb-1">鉄鉱石</div>
+                <div class="bg-slate-200 border border-slate-300 rounded-lg p-1 transition-transform" id="resOreBox">
+                    <span class="text-xl">⛰️</span> <span id="resOre" class="font-bold text-lg ml-1">0</span>
+                </div>
+            </div>
+            <div class="text-center flex-1 ml-1">
+                <div class="text-xs text-slate-500 mb-1">羊毛</div>
+                <div class="bg-green-100 border border-green-200 rounded-lg p-1 transition-transform" id="resSheepBox">
+                    <span class="text-xl">🐑</span> <span id="resSheep" class="font-bold text-lg ml-1">0</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- コントロールボタン群 -->
+        <div class="flex flex-wrap gap-2 justify-center max-w-md mx-auto">
+            <div class="flex bg-slate-100 p-1 rounded-xl w-full">
+                <button id="modeSettle" class="flex-1 py-2 px-1 text-sm font-bold rounded-lg bg-white shadow-sm text-blue-600 transition-all border border-blue-200">
+                    🏠 開拓地<br><span class="text-[10px] font-normal text-slate-500">木1/レ1/麦1/羊1</span>
+                </button>
+                <button id="modeCity" class="flex-1 py-2 px-1 text-sm font-bold rounded-lg text-slate-500 hover:text-slate-700 transition-all ml-1">
+                    🏙️ 都市<br><span class="text-[10px] font-normal text-slate-500">麦2/鉄3</span>
+                </button>
+                <button id="modeRoad" class="flex-1 py-2 px-1 text-sm font-bold rounded-lg text-slate-500 hover:text-slate-700 transition-all ml-1">
+                    🛣️ 道路<br><span class="text-[10px] font-normal text-slate-500">木1/レ1</span>
+                </button>
+            </div>
+            
+            <div class="flex w-full gap-2 mt-1 relative">
+                <button id="btnRoll" class="w-full bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-bold py-3 px-4 rounded-xl shadow-md active:scale-95 transition-all text-lg flex items-center justify-center gap-2">
+                    🎲 サイコロを振る
+                </button>
+                
+                <div id="actionButtons" class="hidden flex w-full gap-2">
+                    <button id="btnTrade" class="flex-1 bg-amber-500 hover:bg-amber-600 text-white font-bold py-3 px-2 rounded-xl shadow-md transition-all whitespace-nowrap flex items-center justify-center gap-1">
+                        ⚓ 貿易
+                    </button>
+                    <button id="btnEndTurn" class="flex-1 bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 px-2 rounded-xl shadow-md transition-all whitespace-nowrap">
+                        ターン終了
+                    </button>
+                </div>
+            </div>
+        </div>
+        
+        <div id="diceResult" class="hidden mt-3 text-center">
+            <div class="inline-flex items-center justify-center bg-white border-2 border-slate-200 rounded-xl px-6 py-2 shadow-inner">
+                <span class="text-3xl font-black text-slate-800" id="diceValue">--</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- メッセージポップアップUI -->
+    <div id="messagePopup" class="fixed top-32 left-1/2 transform -translate-x-1/2 bg-slate-800/90 text-white px-6 py-3 rounded-full shadow-xl font-bold z-50 text-center pointer-events-none transition-opacity duration-300 opacity-0 hidden">
+        メッセージ
+    </div>
+
+    <!-- 貿易メニュー（モーダル） -->
+    <div id="tradeModal" class="fixed inset-0 bg-slate-900/80 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 slide-up border-t-8 border-amber-500">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-xl font-black text-slate-800">⚓ 海上貿易</h2>
+                <div class="text-amber-500 text-2xl">⚖️</div>
+            </div>
+            
+            <!-- 支払う資源 -->
+            <div class="mb-5 bg-slate-50 p-3 rounded-xl border border-slate-100">
+                <label class="block text-sm font-bold text-slate-700 mb-2">📤 支払う資源 <span class="text-[10px] font-normal text-amber-600 bg-amber-50 px-1 rounded border border-amber-200">※港所有でレート優遇</span></label>
+                <div class="flex justify-between gap-1" id="tradePayContainer">
+                    <button class="trade-pay-opt flex-1 py-2 flex flex-col items-center justify-center rounded-lg bg-white border-2 border-slate-200 transition-all" data-res="wood">
+                        <span class="text-xl mb-1">🌲</span><span class="text-[10px] font-bold bg-slate-100 text-slate-500 px-1 rounded rate-badge">4:1</span>
+                    </button>
+                    <button class="trade-pay-opt flex-1 py-2 flex flex-col items-center justify-center rounded-lg bg-white border-2 border-slate-200 transition-all" data-res="brick">
+                        <span class="text-xl mb-1">🧱</span><span class="text-[10px] font-bold bg-slate-100 text-slate-500 px-1 rounded rate-badge">4:1</span>
+                    </button>
+                    <button class="trade-pay-opt flex-1 py-2 flex flex-col items-center justify-center rounded-lg bg-white border-2 border-slate-200 transition-all" data-res="wheat">
+                        <span class="text-xl mb-1">🌾</span><span class="text-[10px] font-bold bg-slate-100 text-slate-500 px-1 rounded rate-badge">4:1</span>
+                    </button>
+                    <button class="trade-pay-opt flex-1 py-2 flex flex-col items-center justify-center rounded-lg bg-white border-2 border-slate-200 transition-all" data-res="ore">
+                        <span class="text-xl mb-1">⛰️</span><span class="text-[10px] font-bold bg-slate-100 text-slate-500 px-1 rounded rate-badge">4:1</span>
+                    </button>
+                    <button class="trade-pay-opt flex-1 py-2 flex flex-col items-center justify-center rounded-lg bg-white border-2 border-slate-200 transition-all" data-res="sheep">
+                        <span class="text-xl mb-1">🐑</span><span class="text-[10px] font-bold bg-slate-100 text-slate-500 px-1 rounded rate-badge">4:1</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="text-center text-slate-400 text-xl my-2">⬇️</div>
+
+            <!-- 受け取る資源 -->
+            <div class="mb-6 bg-blue-50 p-3 rounded-xl border border-blue-100">
+                <label class="block text-sm font-bold text-slate-700 mb-2">📥 受け取る資源 <span class="text-[10px] font-normal text-blue-500">※好きなものを1つ獲得</span></label>
+                <div class="flex justify-between gap-1" id="tradeGetContainer">
+                    <button class="trade-get-opt flex-1 py-3 rounded-lg bg-white border-2 border-slate-200 text-xl transition-all" data-res="wood">🌲</button>
+                    <button class="trade-get-opt flex-1 py-3 rounded-lg bg-white border-2 border-slate-200 text-xl transition-all" data-res="brick">🧱</button>
+                    <button class="trade-get-opt flex-1 py-3 rounded-lg bg-white border-2 border-slate-200 text-xl transition-all" data-res="wheat">🌾</button>
+                    <button class="trade-get-opt flex-1 py-3 rounded-lg bg-white border-2 border-slate-200 text-xl transition-all" data-res="ore">⛰️</button>
+                    <button class="trade-get-opt flex-1 py-3 rounded-lg bg-white border-2 border-slate-200 text-xl transition-all" data-res="sheep">🐑</button>
+                </div>
+            </div>
+
+            <!-- アクションボタン -->
+            <div class="flex gap-3">
+                <button id="btnCancelTrade" class="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-3 rounded-xl transition-colors">キャンセル</button>
+                <button id="btnExecuteTrade" class="flex-1 bg-amber-500 hover:bg-amber-600 text-white font-bold py-3 rounded-xl shadow-md transition-transform active:scale-95 flex justify-center items-center gap-2">
+                    🔄 取引実行
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- スタートモーダル -->
+    <div id="startModal" class="fixed inset-0 bg-slate-900/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 fade-in">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full max-h-[90vh] overflow-y-auto slide-up">
+            <div class="p-6">
+                <h1 class="text-2xl font-black text-center text-slate-800 mb-2">無人島開拓<br><span class="text-blue-600">ボードゲーム</span></h1>
+                <p class="text-center text-sm font-bold text-red-500 mb-4 border-b pb-4">【 CPU対戦＆港での貿易 】</p>
+                
+                <div class="space-y-4 text-sm text-slate-600">
+                    <div class="flex gap-3 items-start">
+                        <div class="text-2xl">🎲</div>
+                        <div><h3 class="font-bold text-slate-800">1. サイコロで資源集め</h3><p>出た目と同じ土地から資源が出ます。</p></div>
+                    </div>
+                    <div class="flex gap-3 items-start">
+                        <div class="text-2xl">🏠</div>
+                        <div><h3 class="font-bold text-slate-800">2. 建設</h3><p>資源を使って陣地を広げます。<br><b>都市(2点):</b> 開拓地を進化。資源2倍！</p></div>
+                    </div>
+                    <div class="flex gap-3 items-start">
+                        <div class="text-2xl">⚓</div>
+                        <div><h3 class="font-bold text-slate-800">3. 港と貿易</h3><p>「貿易」ボタンで資源を交換可能(通常4:1)。マップ外周の港(⚓)に開拓地を建てると3:1や2:1の有利なレートで交換できます！</p></div>
+                    </div>
+                    <div class="flex gap-3 items-start">
+                        <div class="text-2xl">🏴‍☠️</div>
+                        <div><h3 class="font-bold text-slate-800">4. 盗賊と「7」</h3><p>7が出ると盗賊が移動。8枚以上持っていると半分没収！</p></div>
+                    </div>
+                    <div class="bg-blue-50 p-3 rounded-lg border border-blue-100 text-xs text-center">
+                        <span class="font-bold text-blue-800">🏆 先に <b>10点（VP）</b> を集めたプレイヤーの勝利！</span>
+                    </div>
+                </div>
+                
+                <button id="btnStartGame" class="w-full mt-6 bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-xl shadow-md transition-colors text-lg">
+                    ゲームスタート！
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- クリア画面 -->
+    <div id="clearScreen" class="fixed inset-0 bg-white/90 backdrop-blur-md z-[60] hidden items-center justify-center p-4">
+        <div class="text-center slide-up">
+            <div class="text-6xl mb-4">🎉</div>
+            <h1 id="clearTitle" class="text-4xl font-black mb-2">ゲーム終了！</h1>
+            <p id="clearMessage" class="text-lg font-bold text-slate-600 mb-8">おめでとうございます！</p>
+            <button onclick="location.reload()" class="bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 px-8 rounded-xl shadow-lg transition-transform hover:scale-105">もう一度遊ぶ</button>
+        </div>
+    </div>
+
+    <script>
+        const HEX_LAYOUT = [
+            {q: 0, r: -2}, {q: 1, r: -2}, {q: 2, r: -2},
+            {q: -1, r: -1}, {q: 0, r: -1}, {q: 1, r: -1}, {q: 2, r: -1},
+            {q: -2, r: 0}, {q: -1, r: 0}, {q: 0, r: 0}, {q: 1, r: 0}, {q: 2, r: 0},
+            {q: -2, r: 1}, {q: -1, r: 1}, {q: 0, r: 1}, {q: 1, r: 1},
+            {q: -2, r: 2}, {q: -1, r: 2}, {q: 0, r: 2}
+        ];
+
+        const TERRAINS = {
+            wood:  { color: '#22c55e', name: '森', resource: 'wood', emoji: '🌲' },
+            brick: { color: '#f97316', name: '丘', resource: 'brick', emoji: '🧱' },
+            wheat: { color: '#eab308', name: '畑', resource: 'wheat', emoji: '🌾' },
+            ore:   { color: '#64748b', name: '山', resource: 'ore', emoji: '⛰️' },
+            sheep: { color: '#84cc16', name: '牧草', resource: 'sheep', emoji: '🐑' },
+            desert:{ color: '#fef08a', name: '砂漠', resource: null, emoji: '🏜️' }
+        };
+
+        const IMAGE_URLS = {
+            wood: 'images/forest.png',
+            brick: 'images/hill.png',
+            wheat: 'images/field.png',
+            ore: 'images/mountain.png',
+            sheep: 'images/pasture.png',
+            desert: 'images/desert.png',
+            robber: 'images/robber.png'
+        };
+        const loadedImages = {};
+        const imageFallback = {}; // 読み込み失敗時にtrueになる
+
+        function preloadImages() {
+            return Promise.all(Object.entries(IMAGE_URLS).map(([key, url]) => {
+                return new Promise((resolve) => {
+                    const img = new Image();
+                    img.onload = () => { 
+                        loadedImages[key] = img; 
+                        imageFallback[key] = false; 
+                        resolve(); 
+                    };
+                    img.onerror = () => { 
+                        console.warn(`[Image Load Fallback] ${url} が見つかりません。図形描画に切り替えます。`); 
+                        imageFallback[key] = true; 
+                        resolve(); // 失敗してもゲームは進行させる
+                    };
+                    img.src = url;
+                });
+            }));
+        }
+
+        const TERRAIN_DECK = ['wood','wood','wood','wood', 'wheat','wheat','wheat','wheat', 'sheep','sheep','sheep','sheep', 'brick','brick','brick', 'ore','ore','ore'];
+        const NUMBER_DECK = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
+        const COSTS = { settlement: { wood: 1, brick: 1, wheat: 1, sheep: 1 }, city: { wheat: 2, ore: 3 }, road: { wood: 1, brick: 1 } };
+
+        function shuffle(array) {
+            let currentIndex = array.length, randomIndex;
+            while (currentIndex != 0) {
+                randomIndex = Math.floor(Math.random() * currentIndex);
+                currentIndex--;
+                [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+            }
+            return array;
+        }
+
+        function distance(x1, y1, x2, y2) { return Math.sqrt(Math.pow(x2 - x1, 2) + Math.pow(y2 - y1, 2)); }
+
+        class Hex {
+            constructor(q, r, terrain, number) {
+                this.q = q; this.r = r; this.terrain = terrain; this.number = number;
+                this.x = 0; this.y = 0; this.size = 0;
+                this.hasRobber = (q === 0 && r === 0);
+            }
+            updatePosition(size, centerX, centerY) {
+                this.size = size;
+                const width = Math.sqrt(3) * size;
+                const height = 2 * size;
+                this.x = centerX + (this.q + this.r/2) * width;
+                this.y = centerY + this.r * (height * 3/4);
+            }
+            getCorners() {
+                const corners = [];
+                for (let i = 0; i < 6; i++) {
+                    const angle_rad = Math.PI / 180 * (60 * i - 30);
+                    corners.push({ x: this.x + this.size * Math.cos(angle_rad), y: this.y + this.size * Math.sin(angle_rad) });
+                }
+                return corners;
+            }
+            
+            draw(ctx, highlightNumber = null) {
+                if (this.size < 5) return;
+                const corners = this.getCorners();
+                
+                // --- 地形の描画 ---
+                if (imageFallback[this.terrain]) {
+                    // 画像がない場合: 従来の図形と色による描画
+                    ctx.beginPath(); ctx.moveTo(corners[0].x, corners[0].y);
+                    for (let i = 1; i < 6; i++) ctx.lineTo(corners[i].x, corners[i].y);
+                    ctx.closePath();
+                    ctx.fillStyle = TERRAINS[this.terrain].color; ctx.fill();
+                    
+                    if (this.number === highlightNumber && !this.hasRobber) {
+                        ctx.fillStyle = 'rgba(255, 255, 255, 0.4)'; ctx.fill();
+                        ctx.lineWidth = 4; ctx.strokeStyle = 'white';
+                    } else {
+                        ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+                    }
+                    ctx.stroke();
+                } else {
+                    // 画像がある場合: drawImageで地形を描画
+                    const w = Math.sqrt(3) * this.size;
+                    const h = 2 * this.size;
+                    ctx.drawImage(loadedImages[this.terrain], this.x - w/2, this.y - h/2, w, h);
+                    
+                    // ハイライト効果は画像の上に半透明レイヤーとして描画
+                    if (this.number === highlightNumber && !this.hasRobber) {
+                        ctx.beginPath(); ctx.moveTo(corners[0].x, corners[0].y);
+                        for (let i = 1; i < 6; i++) ctx.lineTo(corners[i].x, corners[i].y);
+                        ctx.closePath();
+                        ctx.fillStyle = 'rgba(255, 255, 255, 0.4)'; ctx.fill();
+                        ctx.lineWidth = 4; ctx.strokeStyle = 'white'; ctx.stroke();
+                    }
+                }
+
+                // --- 数字トークンの描画 ---
+                if (this.number !== null) {
+                    ctx.beginPath(); ctx.arc(this.x, this.y, this.size * 0.35, 0, Math.PI * 2);
+                    ctx.fillStyle = '#fffaeb'; ctx.fill();
+                    ctx.strokeStyle = '#d4d4d8'; ctx.lineWidth = 1; ctx.stroke();
+                    ctx.fillStyle = (this.number === 6 || this.number === 8) ? '#ef4444' : '#18181b';
+                    ctx.font = `bold ${this.size * 0.3}px Inter`;
+                    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.fillText(this.number.toString(), this.x, this.y);
+                }
+
+                // --- 盗賊の描画 ---
+                if (this.hasRobber) {
+                    if (imageFallback.robber) {
+                        // 従来の図形描画（トークンを隠さないよう上部にずらす）
+                        const ry = this.y - this.size * 0.4;
+                        ctx.beginPath(); ctx.arc(this.x, ry, this.size * 0.35, 0, Math.PI * 2);
+                        ctx.fillStyle = '#1e293b'; ctx.fill();
+                        ctx.fillStyle = '#ef4444';
+                        ctx.fillRect(this.x - this.size*0.15, ry - this.size*0.1, this.size*0.1, this.size*0.08);
+                        ctx.fillRect(this.x + this.size*0.05, ry - this.size*0.1, this.size*0.1, this.size*0.08);
+                    } else {
+                        // 画像描画（数字トークンの右上にずらして配置）
+                        const robberSize = this.size * 0.65;
+                        ctx.drawImage(loadedImages.robber, this.x + this.size * 0.05, this.y - this.size * 0.6, robberSize, robberSize);
+                    }
+                }
+            }
+        }
+
+        class Intersection {
+            constructor() {
+                this.x = 0; this.y = 0; this.adjacentHexes = [];
+                this.building = null; this.owner = null;
+                this.port = null; // 港情報 { type: '3:1' } or { type: '2:1', resource: 'wood' }
+            }
+            updatePosition() {
+                if (this.adjacentHexes.length === 0) return;
+                let sumX = 0, sumY = 0;
+                this.adjacentHexes.forEach(h => {
+                    const corners = h.hex.getCorners();
+                    sumX += corners[h.cornerIndex].x; sumY += corners[h.cornerIndex].y;
+                });
+                this.x = sumX / this.adjacentHexes.length; this.y = sumY / this.adjacentHexes.length;
+            }
+        }
+
+        class Edge {
+            constructor(intA, intB) {
+                this.intA = intA; this.intB = intB;
+                this.road = false; this.owner = null;
+                this.midX = 0; this.midY = 0;
+            }
+            updatePosition() {
+                this.midX = (this.intA.x + this.intB.x) / 2; this.midY = (this.intA.y + this.intB.y) / 2;
+            }
+        }
+
+        class FloatingText {
+            constructor(text, x, y, color) {
+                this.text = text; this.x = x; this.y = y;
+                this.color = color; this.life = 1.0; this.vy = -1;
+            }
+            update() { this.y += this.vy; this.life -= 0.02; }
+            draw(ctx) {
+                ctx.save(); ctx.globalAlpha = Math.max(0, this.life);
+                ctx.font = "bold 20px Inter"; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.lineWidth = 3; ctx.strokeStyle = 'white'; ctx.strokeText(this.text, this.x, this.y);
+                ctx.fillStyle = this.color; ctx.fillText(this.text, this.x, this.y);
+                ctx.restore();
+            }
+        }
+
+        class Player {
+            constructor(id, name, color) {
+                this.id = id;
+                this.name = name;
+                this.color = color;
+                this.resources = { wood: 0, brick: 0, wheat: 0, ore: 0, sheep: 0 };
+                this.vp = 0;
+            }
+
+            canAfford(cost) {
+                for (let res in cost) {
+                    if (this.resources[res] < cost[res]) return false;
+                }
+                return true;
+            }
+
+            pay(cost) {
+                for (let res in cost) {
+                    this.resources[res] -= cost[res];
+                }
+            }
+
+            getTotalResources() {
+                let total = 0;
+                for (let res in this.resources) {
+                    total += this.resources[res];
+                }
+                return total;
+            }
+        }
+
+        class Board {
+            constructor() {
+                this.hexes = []; this.intersections = []; this.edges = [];
+                this.centerX = 0; this.centerY = 0;
+                this.generate();
+            }
+            generate() {
+                let terrains = shuffle([...TERRAIN_DECK]);
+                let numbers = shuffle([...NUMBER_DECK]);
+                HEX_LAYOUT.forEach(pos => {
+                    let t, n;
+                    if (pos.q === 0 && pos.r === 0) {
+                        t = 'desert';
+                        n = null;
+                    } else {
+                        t = terrains.pop();
+                        n = numbers.pop();
+                    }
+                    this.hexes.push(new Hex(pos.q, pos.r, t, n));
+                });
+                this.hexes.forEach(h => h.updatePosition(100, 0, 0));
+                this.generateTopology();
+            }
+            generateTopology() {
+                const TOLERANCE = 10;
+                this.intersections = []; this.edges = [];
+
+                this.hexes.forEach(hex => {
+                    const corners = hex.getCorners();
+                    const hexIntersections = [];
+                    corners.forEach((corner, i) => {
+                        let existingInt = this.intersections.find(int => distance(corner.x, corner.y, int.x, int.y) < TOLERANCE);
+                        if (!existingInt) {
+                            existingInt = new Intersection(); existingInt.x = corner.x; existingInt.y = corner.y;
+                            this.intersections.push(existingInt);
+                        }
+                        existingInt.adjacentHexes.push({ hex: hex, cornerIndex: i });
+                        hexIntersections.push(existingInt);
+                    });
+                    for (let i = 0; i < 6; i++) {
+                        const intA = hexIntersections[i], intB = hexIntersections[(i + 1) % 6];
+                        const existingEdge = this.edges.find(e => (e.intA === intA && e.intB === intB) || (e.intA === intB && e.intB === intA));
+                        if (!existingEdge) this.edges.push(new Edge(intA, intB));
+                    }
+                });
+
+                // 外周交差点を抽出して港を配置
+                const outerInts = this.intersections.filter(i => i.adjacentHexes.length < 3);
+                const shuffledOuter = shuffle([...outerInts]);
+                const portsToPlace = [
+                    { type: '3:1' }, { type: '3:1' }, { type: '3:1' }, { type: '3:1' },
+                    { type: '2:1', resource: 'wood' }, { type: '2:1', resource: 'brick' },
+                    { type: '2:1', resource: 'wheat' }, { type: '2:1', resource: 'ore' },
+                    { type: '2:1', resource: 'sheep' }
+                ];
+                portsToPlace.forEach((p, index) => {
+                    if (shuffledOuter[index]) shuffledOuter[index].port = p;
+                });
+            }
+            updateLayout(canvasWidth, canvasHeight) {
+                const availableHeight = Math.max(0, canvasHeight - 220);
+                const availableWidth = Math.max(0, canvasWidth);
+                const padding = 20;
+                const hexWidth = Math.max(0, (availableWidth - padding * 2) / 5);
+                const hexHeight = Math.max(0, (availableHeight - padding * 2) / 5);
+                const size = Math.min(hexWidth / Math.sqrt(3), hexHeight / 1.5);
+                this.centerX = canvasWidth / 2;
+                this.centerY = availableHeight / 2 + padding;
+
+                this.hexes.forEach(h => h.updatePosition(size, this.centerX, this.centerY));
+                this.intersections.forEach(i => i.updatePosition());
+                this.edges.forEach(e => e.updatePosition());
+            }
+            draw(ctx, highlightNumber) {
+                this.hexes.forEach(h => h.draw(ctx, highlightNumber));
+                
+                // 港の描画
+                this.intersections.forEach(int => {
+                    if (int.port) {
+                        const dx = int.x - this.centerX;
+                        const dy = int.y - this.centerY;
+                        const len = Math.sqrt(dx*dx + dy*dy);
+                        const nx = dx/len; const ny = dy/len;
+                        // 中心からの反対方向へ少し離す
+                        const portX = int.x + nx * 28;
+                        const portY = int.y + ny * 28;
+                        
+                        ctx.save();
+                        ctx.translate(portX, portY);
+                        ctx.font = "bold 12px Inter"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+                        
+                        let portText = "⚓ 3:1";
+                        if (int.port.type === '2:1') portText = `⚓ ${TERRAINS[int.port.resource].emoji} 2:1`;
+                        
+                        const textWidth = ctx.measureText(portText).width;
+                        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+                        ctx.fillRect(-textWidth/2 - 4, -10, textWidth + 8, 20);
+                        ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+                        ctx.strokeRect(-textWidth/2 - 4, -10, textWidth + 8, 20);
+                        
+                        ctx.fillStyle = "#0f172a";
+                        if (int.port.type === '3:1') ctx.fillStyle = "#2563eb"; // 3:1は青
+                        if (int.port.type === '2:1') ctx.fillStyle = "#d97706"; // 2:1はオレンジ
+                        
+                        ctx.fillText(portText, 0, 0);
+                        ctx.restore();
+                    }
+                });
+
+                this.edges.forEach(e => {
+                    if (e.road) {
+                        ctx.beginPath(); ctx.moveTo(e.intA.x, e.intA.y); ctx.lineTo(e.intB.x, e.intB.y);
+                        ctx.lineWidth = 10; ctx.strokeStyle = e.owner.color; ctx.stroke();
+                        ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.stroke();
+                    }
+                });
+                this.intersections.forEach(int => {
+                    if (int.building === 'settlement') {
+                        ctx.beginPath(); ctx.arc(int.x, int.y, 12, 0, Math.PI * 2);
+                        ctx.fillStyle = int.owner.color; ctx.fill();
+                        ctx.lineWidth = 2; ctx.strokeStyle = 'white'; ctx.stroke();
+                    } else if (int.building === 'city') {
+                        ctx.beginPath(); const s = 14; ctx.rect(int.x - s, int.y - s, s*2, s*2);
+                        ctx.fillStyle = int.owner.color; ctx.fill();
+                        ctx.lineWidth = 3; ctx.strokeStyle = '#fbbf24'; ctx.stroke();
+                    }
+                });
+            }
+        }
+
+        class UIManager {
+            constructor() {
+                this.btnRoll = document.getElementById('btnRoll');
+                this.btnEndTurn = document.getElementById('btnEndTurn');
+                this.btnTrade = document.getElementById('btnTrade');
+                this.actionButtons = document.getElementById('actionButtons');
+                this.diceResult = document.getElementById('diceResult');
+                this.diceValue = document.getElementById('diceValue');
+                
+                this.modeBtns = {
+                    settle: document.getElementById('modeSettle'),
+                    city: document.getElementById('modeCity'),
+                    road: document.getElementById('modeRoad')
+                };
+
+                this.msgPopup = document.getElementById('messagePopup');
+                this.msgTimer = null;
+                
+                this.tradeModal = document.getElementById('tradeModal');
+                this.tradePayOptions = document.querySelectorAll('.trade-pay-opt');
+                this.tradeGetOptions = document.querySelectorAll('.trade-get-opt');
+                this.selectedPay = null; this.selectedGet = null;
+                
+                this.setupTradeUI();
+            }
+
+            setupTradeUI() {
+                this.tradePayOptions.forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        this.tradePayOptions.forEach(b => b.classList.remove('trade-selected'));
+                        e.currentTarget.classList.add('trade-selected');
+                        this.selectedPay = e.currentTarget.dataset.res;
+                    });
+                });
+                this.tradeGetOptions.forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        this.tradeGetOptions.forEach(b => b.classList.remove('trade-selected'));
+                        e.currentTarget.classList.add('trade-selected');
+                        this.selectedGet = e.currentTarget.dataset.res;
+                    });
+                });
+            }
+
+            openTradeModal(rates) {
+                this.selectedPay = null; this.selectedGet = null;
+                
+                // 動的にレート表示を更新
+                this.tradePayOptions.forEach(b => {
+                    b.classList.remove('trade-selected');
+                    const res = b.dataset.res;
+                    const rate = rates[res];
+                    const badge = b.querySelector('.rate-badge');
+                    badge.textContent = `${rate}:1`;
+                    
+                    // レートに応じた色分け
+                    if (rate === 2) badge.className = "text-[10px] font-bold bg-amber-100 text-amber-700 px-1 rounded rate-badge";
+                    else if (rate === 3) badge.className = "text-[10px] font-bold bg-blue-100 text-blue-700 px-1 rounded rate-badge";
+                    else badge.className = "text-[10px] font-bold bg-slate-100 text-slate-500 px-1 rounded rate-badge";
+                });
+                
+                this.tradeGetOptions.forEach(b => b.classList.remove('trade-selected'));
+                this.tradeModal.classList.remove('hidden');
+                this.tradeModal.classList.add('flex');
+            }
+
+            closeTradeModal() {
+                this.tradeModal.classList.add('hidden');
+                this.tradeModal.classList.remove('flex');
+            }
+
+            updateResources(p1Res, cpuRes) {
+                document.getElementById('resWood').textContent = p1Res.wood;
+                document.getElementById('resBrick').textContent = p1Res.brick;
+                document.getElementById('resWheat').textContent = p1Res.wheat;
+                document.getElementById('resOre').textContent = p1Res.ore;
+                document.getElementById('resSheep').textContent = p1Res.sheep;
+
+                document.getElementById('cpuResWood').textContent = cpuRes.wood;
+                document.getElementById('cpuResBrick').textContent = cpuRes.brick;
+                document.getElementById('cpuResWheat').textContent = cpuRes.wheat;
+                document.getElementById('cpuResOre').textContent = cpuRes.ore;
+                document.getElementById('cpuResSheep').textContent = cpuRes.sheep;
+            }
+
+            animateResourceBox(type) {
+                const boxMap = { 'wood': 'resWoodBox', 'brick': 'resBrickBox', 'wheat': 'resWheatBox', 'ore': 'resOreBox', 'sheep': 'resSheepBox' };
+                const box = document.getElementById(boxMap[type]);
+                if (!box) return;
+                box.classList.add('scale-125', 'bg-red-200', 'border-red-400');
+                setTimeout(() => box.classList.remove('scale-125', 'bg-red-200', 'border-red-400'), 300);
+            }
+
+            setMode(mode) {
+                Object.values(this.modeBtns).forEach(btn => btn.className = "flex-1 py-2 px-1 text-sm font-bold rounded-lg text-slate-500 hover:text-slate-700 transition-all ml-1");
+                if (mode === 'settlement') this.modeBtns.settle.className = "flex-1 py-2 px-1 text-sm font-bold rounded-lg bg-white shadow-sm text-blue-600 transition-all border border-blue-200";
+                else if (mode === 'city') this.modeBtns.city.className = "flex-1 py-2 px-1 text-sm font-bold rounded-lg bg-white shadow-sm text-blue-600 transition-all border border-blue-200 ml-1";
+                else if (mode === 'road') this.modeBtns.road.className = "flex-1 py-2 px-1 text-sm font-bold rounded-lg bg-white shadow-sm text-blue-600 transition-all border border-blue-200 ml-1";
+            }
+
+            showDiceResult(val1, val2) {
+                this.diceResult.classList.remove('hidden');
+                this.btnRoll.classList.add('hidden');
+                this.actionButtons.classList.remove('hidden');
+                
+                const total = val1 + val2;
+                this.diceValue.textContent = `${val1} + ${val2} = ${total}`;
+                this.diceValue.className = `text-3xl font-black ${total === 7 ? 'text-red-600' : 'text-slate-800'}`;
+                
+                this.diceResult.classList.add('scale-110');
+                setTimeout(() => this.diceResult.classList.remove('scale-110'), 200);
+            }
+
+            resetTurnUI() {
+                this.diceResult.classList.add('hidden');
+                this.btnRoll.classList.remove('hidden');
+                this.btnRoll.disabled = false;
+                this.actionButtons.classList.add('hidden');
+            }
+
+            setTurnIndicator(player) {
+                const indicator = document.getElementById('turnIndicator');
+                if (player.id === 'p1') {
+                    indicator.innerHTML = "🔴 あなたのターン";
+                    indicator.className = "bg-white/95 backdrop-blur-md px-4 py-1.5 rounded-full shadow-lg border border-red-200 font-bold text-sm tracking-wide transition-all duration-300 text-red-600";
+                    document.getElementById('bottomUI').classList.remove('opacity-50', 'pointer-events-none');
+                } else {
+                    indicator.innerHTML = "🔵 CPUのターン";
+                    indicator.className = "bg-white/95 backdrop-blur-md px-4 py-1.5 rounded-full shadow-lg border border-blue-200 font-bold text-sm tracking-wide transition-all duration-300 text-blue-600";
+                    document.getElementById('bottomUI').classList.add('opacity-50', 'pointer-events-none');
+                }
+            }
+
+            showMessage(text, duration = 2000) {
+                this.msgPopup.innerHTML = text;
+                this.msgPopup.classList.remove('hidden');
+                requestAnimationFrame(() => this.msgPopup.classList.remove('opacity-0'));
+
+                if (this.msgTimer) clearTimeout(this.msgTimer);
+                if (duration > 0) this.msgTimer = setTimeout(() => this.hideMessage(), duration);
+            }
+            hideMessage() {
+                this.msgPopup.classList.add('opacity-0');
+                setTimeout(() => this.msgPopup.classList.add('hidden'), 300);
+            }
+        }
+
+        class Game {
+            constructor() {
+                this.canvas = document.getElementById('gameCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.ui = new UIManager();
+                
+                this.players = [new Player('p1', 'あなた', '#ef4444'), new Player('cpu1', 'CPU 1', '#3b82f6')];
+                this.currentPlayerIndex = 0;
+                
+                this.board = new Board();
+                this.highlightNumber = null;
+                this.floatingTexts = [];
+                
+                this.mode = 'settlement';
+                this.state = 'playing';
+                this.freeSettlements = 2;
+                this.isCleared = false;
+
+                this.resizeCanvas();
+                window.addEventListener('resize', () => this.resizeCanvas());
+
+                this.ui.btnRoll.addEventListener('click', () => this.rollDice());
+                this.ui.btnEndTurn.addEventListener('click', () => this.endTurn());
+                
+                this.ui.modeBtns.settle.addEventListener('click', () => { this.mode = 'settlement'; this.ui.setMode('settlement'); });
+                this.ui.modeBtns.city.addEventListener('click', () => { this.mode = 'city'; this.ui.setMode('city'); });
+                this.ui.modeBtns.road.addEventListener('click', () => { this.mode = 'road'; this.ui.setMode('road'); });
+
+                // 貿易ボタンのイベント（動的レート計算）
+                this.ui.btnTrade.addEventListener('click', () => {
+                    if (this.getCurrentPlayer().id === 'p1' && this.state === 'playing') {
+                        const rates = {
+                            wood: this.getTradeRate(this.players[0], 'wood'),
+                            brick: this.getTradeRate(this.players[0], 'brick'),
+                            wheat: this.getTradeRate(this.players[0], 'wheat'),
+                            ore: this.getTradeRate(this.players[0], 'ore'),
+                            sheep: this.getTradeRate(this.players[0], 'sheep')
+                        };
+                        this.ui.openTradeModal(rates);
+                    }
+                });
+                document.getElementById('btnCancelTrade').addEventListener('click', () => this.ui.closeTradeModal());
+                document.getElementById('btnExecuteTrade').addEventListener('click', () => this.executeTrade());
+
+                this.canvas.addEventListener('mousedown', (e) => this.handleCanvasInput(e.clientX, e.clientY));
+                this.canvas.addEventListener('touchstart', (e) => { e.preventDefault(); this.handleCanvasInput(e.touches[0].clientX, e.touches[0].clientY); }, { passive: false });
+
+                this.ui.setMode(this.mode);
+                this.ui.updateResources(this.players[0].resources, this.players[1].resources);
+                this.ui.setTurnIndicator(this.getCurrentPlayer());
+
+                this.loop();
+            }
+
+            getCurrentPlayer() { return this.players[this.currentPlayerIndex]; }
+
+            resizeCanvas() {
+                const rect = this.canvas.parentElement.getBoundingClientRect();
+                const dpr = window.devicePixelRatio || 1;
+                this.canvas.width = rect.width * dpr; this.canvas.height = rect.height * dpr;
+                this.ctx.scale(dpr, dpr);
+                this.canvas.style.width = `${rect.width}px`; this.canvas.style.height = `${rect.height}px`;
+                this.board.updateLayout(rect.width, rect.height);
+            }
+
+            endTurn() {
+                if (this.state === 'robber_moving') { this.ui.showMessage("盗賊を移動させてください！"); return; }
+                this.currentPlayerIndex = (this.currentPlayerIndex + 1) % this.players.length;
+                this.highlightNumber = null;
+                
+                const nextPlayer = this.getCurrentPlayer();
+                this.ui.setTurnIndicator(nextPlayer);
+                this.ui.resetTurnUI();
+                this.ui.showMessage(`${nextPlayer.name} のターン`);
+
+                if (nextPlayer.id.startsWith('cpu')) this.processCPUTurn();
+            }
+
+            getTradeRate(player, resource) {
+                let bestRate = 4; // 基本は4:1
+                this.board.intersections.forEach(int => {
+                    if (int.owner === player && int.port) {
+                        if (int.port.type === '3:1') bestRate = Math.min(bestRate, 3);
+                        if (int.port.type === '2:1' && int.port.resource === resource) bestRate = Math.min(bestRate, 2);
+                    }
+                });
+                return bestRate;
+            }
+
+            executeTrade() {
+                const pay = this.ui.selectedPay;
+                const get = this.ui.selectedGet;
+                
+                if (!pay || !get) { this.ui.showMessage("資源を選択してください", 2000); return; }
+                
+                const p1 = this.players[0];
+                const requiredAmount = this.getTradeRate(p1, pay);
+                
+                if (p1.resources[pay] < requiredAmount) {
+                    this.ui.showMessage(`<span class='text-red-500'>支払う資源が足りません（${requiredAmount}つ必要）</span>`, 2000);
+                    return;
+                }
+                
+                p1.resources[pay] -= requiredAmount;
+                p1.resources[get] += 1;
+                this.ui.updateResources(this.players[0].resources, this.players[1].resources);
+                this.ui.closeTradeModal();
+                
+                const payEmoji = TERRAINS[pay].emoji;
+                const getEmoji = TERRAINS[get].emoji;
+                this.floatingTexts.push(new FloatingText(`⚓ ${payEmoji}${requiredAmount} → ${getEmoji}1`, this.canvas.width/2, this.canvas.height/2, "#2563eb"));
+            }
+
+            processCPUTurn() {
+                const cpu = this.getCurrentPlayer();
+                setTimeout(() => {
+                    this.rollDice();
+                    setTimeout(() => { this.cpuBuildPhase(cpu); }, 1500);
+                }, 1500);
+            }
+
+            async cpuTradePhase(cpu) {
+                let traded = false;
+                const resTypes = ['wood', 'brick', 'wheat', 'ore', 'sheep'];
+                
+                // レートが良い（数字が小さい）ものを優先してトレード試行
+                const tradeOptions = resTypes.map(res => ({ res: res, rate: this.getTradeRate(cpu, res) }));
+                tradeOptions.sort((a, b) => a.rate - b.rate);
+
+                for (const opt of tradeOptions) {
+                    const payRes = opt.res;
+                    const rate = opt.rate;
+                    
+                    if (cpu.resources[payRes] >= rate) {
+                        let getRes = null;
+                        let minCount = Infinity;
+                        for (const r in cpu.resources) {
+                            if (r !== payRes && cpu.resources[r] < minCount) {
+                                minCount = cpu.resources[r];
+                                getRes = r;
+                            }
+                        }
+                        
+                        if (getRes) {
+                            cpu.resources[payRes] -= rate;
+                            cpu.resources[getRes] += 1;
+                            const payEmoji = TERRAINS[payRes].emoji;
+                            const getEmoji = TERRAINS[getRes].emoji;
+                            this.ui.showMessage(`⚓ CPUが貿易しました<br>${payEmoji}${rate} → ${getEmoji}1`, 3000);
+                            this.ui.updateResources(this.players[0].resources, this.players[1].resources);
+                            traded = true;
+                            await new Promise(resolve => setTimeout(resolve, 2000));
+                            break; 
+                        }
+                    }
+                }
+                return traded;
+            }
+
+            async cpuBuildPhase(cpu) {
+                let actionTaken = true;
+                let loopCount = 0;
+                
+                while (actionTaken && loopCount < 10 && !this.isCleared) {
+                    actionTaken = false;
+                    await new Promise(resolve => setTimeout(resolve, 800)); 
+
+                    if (await this.cpuTradePhase(cpu)) {
+                        actionTaken = true; loopCount++; continue;
+                    }
+
+                    if (cpu.resources.wheat >= 2 && cpu.resources.ore >= 3) {
+                        const settlements = this.board.intersections.filter(i => i.building === 'settlement' && i.owner === cpu);
+                        if (settlements.length > 0) {
+                            const target = settlements[Math.floor(Math.random() * settlements.length)];
+                            cpu.resources.wheat -= 2; cpu.resources.ore -= 3;
+                            target.building = 'city';
+                            this.floatingTexts.push(new FloatingText("🏙️ 都市!", target.x, target.y - 20, cpu.color));
+                            this.ui.updateResources(this.players[0].resources, this.players[1].resources);
+                            this.updateVP();
+                            actionTaken = true; loopCount++; continue;
+                        }
+                    }
+
+                    if ((cpu.resources.wood >= 1 && cpu.resources.brick >= 1 && cpu.resources.wheat >= 1 && cpu.resources.sheep >= 1) || cpu.vp < 2) {
+                        let validInts = [];
+                        if (cpu.vp < 2) {
+                            validInts = this.board.intersections.filter(int => {
+                                if (int.building) return false;
+                                let isTooClose = false;
+                                this.board.edges.forEach(e => {
+                                    if (e.intA === int && e.intB.building) isTooClose = true;
+                                    if (e.intB === int && e.intA.building) isTooClose = true;
+                                });
+                                return !isTooClose;
+                            });
+                        } else {
+                            const connectedInts = new Set();
+                            this.board.edges.filter(e => e.road && e.owner === cpu).forEach(e => { connectedInts.add(e.intA); connectedInts.add(e.intB); });
+                            validInts = Array.from(connectedInts).filter(int => {
+                                if (int.building) return false;
+                                let isTooClose = false;
+                                this.board.edges.forEach(e => {
+                                    if (e.intA === int && e.intB.building) isTooClose = true;
+                                    if (e.intB === int && e.intA.building) isTooClose = true;
+                                });
+                                return !isTooClose;
+                            });
+                        }
+
+                        if (validInts.length > 0) {
+                            // もし港付きの交差点があれば優先的に狙う（簡単なAI強化）
+                            const ports = validInts.filter(i => i.port);
+                            const target = ports.length > 0 ? ports[Math.floor(Math.random() * ports.length)] : validInts[Math.floor(Math.random() * validInts.length)];
+                            
+                            if (cpu.vp >= 2) { cpu.resources.wood--; cpu.resources.brick--; cpu.resources.wheat--; cpu.resources.sheep--; }
+                            target.building = 'settlement'; target.owner = cpu;
+                            this.floatingTexts.push(new FloatingText("🏠 開拓地!", target.x, target.y - 20, cpu.color));
+                            this.ui.updateResources(this.players[0].resources, this.players[1].resources);
+                            this.updateVP();
+                            actionTaken = true; loopCount++; continue;
+                        }
+                    }
+
+                    if ((cpu.resources.wood >= 1 && cpu.resources.brick >= 1) || cpu.vp < 2) {
+                        const validEdges = this.board.edges.filter(edge => {
+                            if (edge.road) return false;
+                            if ((edge.intA.building && edge.intA.owner === cpu) || (edge.intB.building && edge.intB.owner === cpu)) return true;
+                            let isConnectedToRoad = false;
+                            this.board.edges.forEach(e => {
+                                if (e !== edge && e.road && e.owner === cpu) {
+                                    if (e.intA === edge.intA || e.intB === edge.intA || e.intA === edge.intB || e.intB === edge.intB) isConnectedToRoad = true;
+                                }
+                            });
+                            return isConnectedToRoad;
+                        });
+
+                        if (validEdges.length > 0) {
+                            const target = validEdges[Math.floor(Math.random() * validEdges.length)];
+                            if (cpu.vp >= 2) { cpu.resources.wood--; cpu.resources.brick--; }
+                            target.road = true; target.owner = cpu;
+                            this.floatingTexts.push(new FloatingText("🛣️ 道路!", target.midX, target.midY - 20, cpu.color));
+                            this.ui.updateResources(this.players[0].resources, this.players[1].resources);
+                            actionTaken = true; loopCount++; continue;
+                        }
+                    }
+                }
+
+                if (this.isCleared) return;
+                this.ui.showMessage(`${cpu.name} はターンを終了しました`, 2000);
+                setTimeout(() => this.endTurn(), 1500);
+            }
+
+            rollDice() {
+                if (!this.getCurrentPlayer().id.startsWith('p') && !this.getCurrentPlayer().id.startsWith('cpu')) return;
+                const d1 = Math.floor(Math.random() * 6) + 1;
+                const d2 = Math.floor(Math.random() * 6) + 1;
+                const total = d1 + d2;
+                
+                this.highlightNumber = total;
+                this.ui.showDiceResult(d1, d2);
+
+                if (total === 7) this.handleSeven();
+                else this.harvestResources(total);
+            }
+
+            handleSeven() {
+                this.players.forEach(p => {
+                    const totalRes = p.getTotalResources();
+                    if (totalRes >= 8) {
+                        let toDrop = Math.floor(totalRes / 2);
+                        let resKeys = Object.keys(p.resources);
+                        while (toDrop > 0) {
+                            let key = resKeys[Math.floor(Math.random() * resKeys.length)];
+                            if (p.resources[key] > 0) { p.resources[key]--; toDrop--; }
+                        }
+                        if (p.id === 'p1') this.ui.showMessage("<span class='text-red-400'>バースト！</span><br>資源が半分失われました", 3000);
+                    }
+                });
+                this.ui.updateResources(this.players[0].resources, this.players[1].resources);
+
+                const currPlayer = this.getCurrentPlayer();
+                if (currPlayer.id === 'p1') {
+                    this.state = 'robber_moving';
+                    this.ui.showMessage("盗賊を移動させるタイルを<br>タップしてください", 0);
+                    this.ui.actionButtons.classList.add('opacity-50', 'pointer-events-none');
+                } else {
+                    const validHexes = this.board.hexes.filter(h => !h.hasRobber);
+                    if (validHexes.length > 0) {
+                        const target = validHexes[Math.floor(Math.random() * validHexes.length)];
+                        this.board.hexes.forEach(h => h.hasRobber = false); target.hasRobber = true;
+                        this.floatingTexts.push(new FloatingText("🏴‍☠️ 移動!", target.x, target.y, '#1e293b'));
+                        this.ui.showMessage(`CPUが盗賊を移動させました`);
+                    }
+                }
+            }
+
+            harvestResources(rollResult) {
+                const targetHexes = this.board.hexes.filter(h => h.number === rollResult && !h.hasRobber);
+                targetHexes.forEach(hex => {
+                    const t = TERRAINS[hex.terrain];
+                    if (!t.resource) return;
+
+                    this.board.intersections.forEach(int => {
+                        const sharesHex = int.adjacentHexes.some(ah => ah.hex === hex);
+                        if (sharesHex && int.building && int.owner) {
+                            const amount = int.building === 'city' ? 2 : 1;
+                            int.owner.resources[t.resource] += amount;
+                            this.floatingTexts.push(new FloatingText(`${t.emoji} +${amount}`, int.x, int.y - 15, t.color));
+                            if (int.owner.id === 'p1') this.ui.animateResourceBox(t.resource);
+                        }
+                    });
+                });
+                this.ui.updateResources(this.players[0].resources, this.players[1].resources);
+            }
+
+            handleCanvasInput(clientX, clientY) {
+                if (this.isCleared) return;
+                if (this.getCurrentPlayer().id !== 'p1' && this.state !== 'robber_moving') return;
+
+                const rect = this.canvas.getBoundingClientRect();
+                const scaleX = this.canvas.width / rect.width; const scaleY = this.canvas.height / rect.height;
+                const x = (clientX - rect.left) * scaleX / (window.devicePixelRatio || 1);
+                const y = (clientY - rect.top) * scaleY / (window.devicePixelRatio || 1);
+
+                if (this.state === 'robber_moving') {
+                    let closestHex = null, minDist = Infinity;
+                    this.board.hexes.forEach(h => { const d = distance(x, y, h.x, h.y); if (d < minDist) { minDist = d; closestHex = h; } });
+
+                    if (closestHex && minDist < closestHex.size * 0.8) {
+                        if (closestHex.hasRobber) { this.ui.showMessage("違うタイルを選んでください"); return; }
+                        this.board.hexes.forEach(h => h.hasRobber = false); closestHex.hasRobber = true;
+                        this.state = 'playing'; this.ui.hideMessage();
+                        this.ui.actionButtons.classList.remove('opacity-50', 'pointer-events-none');
+                        this.floatingTexts.push(new FloatingText("🏴‍☠️ ドスン!", closestHex.x, closestHex.y, '#1e293b'));
+                    }
+                    return;
+                }
+
+                const THRESHOLD = 30; const player = this.getCurrentPlayer();
+
+                if (this.mode === 'settlement') {
+                    let closestInt = null, minDist = Infinity;
+                    this.board.intersections.forEach(int => { const d = distance(x, y, int.x, int.y); if (d < minDist) { minDist = d; closestInt = int; } });
+
+                    if (closestInt && minDist < THRESHOLD) {
+                        if (closestInt.building) { this.ui.showMessage("すでに建物があります"); return; }
+                        let isTooClose = false;
+                        this.board.edges.forEach(e => {
+                            if (e.intA === closestInt && e.intB.building) isTooClose = true;
+                            if (e.intB === closestInt && e.intA.building) isTooClose = true;
+                        });
+                        if (isTooClose) { this.floatingTexts.push(new FloatingText("近すぎます", closestInt.x, closestInt.y - 10, "#64748b")); return; }
+
+                        let hasConnectedRoad = false;
+                        this.board.edges.forEach(e => { if ((e.intA === closestInt || e.intB === closestInt) && e.road && e.owner === player) hasConnectedRoad = true; });
+
+                        const isFree = this.freeSettlements > 0;
+                        if (!isFree && !hasConnectedRoad) { this.floatingTexts.push(new FloatingText("道が繋がっていません", closestInt.x, closestInt.y - 10, "#64748b")); return; }
+                        if (!isFree && !player.canAfford(COSTS.settlement)) { this.ui.showMessage("<span class='text-red-500'>資源が足りません</span>"); return; }
+
+                        if (!isFree) { player.pay(COSTS.settlement); this.ui.updateResources(this.players[0].resources, this.players[1].resources); } 
+                        else { this.freeSettlements--; }
+
+                        closestInt.building = 'settlement'; closestInt.owner = player;
+                        this.floatingTexts.push(new FloatingText("🏠", closestInt.x, closestInt.y - 20, player.color));
+                        this.updateVP();
+                    }
+                } 
+                else if (this.mode === 'city') {
+                    let closestInt = null, minDist = Infinity;
+                    this.board.intersections.forEach(int => { const d = distance(x, y, int.x, int.y); if (d < minDist) { minDist = d; closestInt = int; } });
+
+                    if (closestInt && minDist < THRESHOLD) {
+                        if (closestInt.owner !== player || closestInt.building !== 'settlement') { this.ui.showMessage("自分の開拓地を選択してください"); return; }
+                        if (!player.canAfford(COSTS.city)) { this.ui.showMessage("<span class='text-red-500'>麦2, 鉄3が必要です</span>"); return; }
+
+                        player.pay(COSTS.city); this.ui.updateResources(this.players[0].resources, this.players[1].resources);
+                        closestInt.building = 'city';
+                        this.floatingTexts.push(new FloatingText("🏙️ UPGRADE!", closestInt.x, closestInt.y - 20, player.color));
+                        this.updateVP();
+                    }
+                }
+                else if (this.mode === 'road') {
+                    let closestEdge = null, minDist = Infinity;
+                    this.board.edges.forEach(e => { const d = distance(x, y, e.midX, e.midY); if (d < minDist) { minDist = d; closestEdge = e; } });
+
+                    if (closestEdge && minDist < THRESHOLD) {
+                        if (closestEdge.road) { this.ui.showMessage("すでに道があります"); return; }
+
+                        let isConnected = false;
+                        if ((closestEdge.intA.building && closestEdge.intA.owner === player) || (closestEdge.intB.building && closestEdge.intB.owner === player)) isConnected = true;
+                        this.board.edges.forEach(e => {
+                            if (e !== closestEdge && e.road && e.owner === player) {
+                                if (e.intA === closestEdge.intA || e.intB === closestEdge.intA || e.intA === closestEdge.intB || e.intB === closestEdge.intB) isConnected = true;
+                            }
+                        });
+
+                        if (!isConnected) { this.floatingTexts.push(new FloatingText("繋がっていません", closestEdge.midX, closestEdge.midY, "#64748b")); return; }
+                        if (!player.canAfford(COSTS.road)) { this.ui.showMessage("<span class='text-red-500'>資源が足りません</span>"); return; }
+
+                        player.pay(COSTS.road); this.ui.updateResources(this.players[0].resources, this.players[1].resources);
+                        closestEdge.road = true; closestEdge.owner = player;
+                    }
+                }
+            }
+
+            updateVP() {
+                this.players.forEach(p => {
+                    p.vp = 0;
+                    this.board.intersections.forEach(int => {
+                        if (int.owner === p) { if (int.building === 'settlement') p.vp += 1; if (int.building === 'city') p.vp += 2; }
+                    });
+                });
+
+                document.getElementById('vpPlayer1').textContent = this.players[0].vp;
+                document.getElementById('vpCpu1').textContent = this.players[1].vp;
+
+                const winner = this.players.find(p => p.vp >= 10);
+                if (winner && !this.isCleared) {
+                    this.isCleared = true;
+                    const title = document.getElementById('clearTitle');
+                    if (winner.id === 'p1') {
+                        title.textContent = "YOU WIN!";
+                        title.className = "text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-red-500 to-yellow-500 mb-2";
+                    } else {
+                        title.textContent = "YOU LOSE...";
+                        title.className = "text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-slate-500 to-blue-600 mb-2";
+                    }
+                    document.getElementById('clearScreen').classList.remove('hidden');
+                    document.getElementById('clearScreen').classList.add('flex');
+                }
+            }
+
+            loop() {
+                this.ctx.fillStyle = '#e0f2fe';
+                this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+                this.board.draw(this.ctx, this.highlightNumber);
+
+                for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+                    const ft = this.floatingTexts[i];
+                    ft.update(); ft.draw(this.ctx);
+                    if (ft.life <= 0) this.floatingTexts.splice(i, 1);
+                }
+                requestAnimationFrame(() => this.loop());
+            }
+        }
+
+        window.onload = () => {
+            // 画像のロード完了を待ってから初期化
+            preloadImages().then(() => {
+                // ローディング画面を非表示にする
+                const loading = document.getElementById('loadingScreen');
+                loading.classList.add('opacity-0');
+                setTimeout(() => loading.classList.add('hidden'), 500);
+
+                // スタートボタンなどのイベント登録
+                document.getElementById('btnStartGame').addEventListener('click', () => {
+                    document.getElementById('startModal').classList.remove('flex');
+                    document.getElementById('startModal').classList.add('hidden');
+                    window.game = new Game();
+                });
+                document.getElementById('btnHelp').addEventListener('click', () => {
+                    document.getElementById('startModal').classList.remove('hidden');
+                    document.getElementById('startModal').classList.add('flex');
+                });
+            });
+        };
+    </script>
+</body>
+</html>
